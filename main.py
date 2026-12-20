@@ -2528,11 +2528,62 @@ class CatalogoQuantidadesModal(discord.ui.Modal, title="Quantidades dos produtos
         await interaction.response.edit_message(embed=self.catalogo.render(), view=self.catalogo)
 
 
+class CatalogoEnviarModal(discord.ui.Modal, title="Confirmar encomenda"):
+    familia = discord.ui.TextInput(label="Família", max_length=150)
+
+    def __init__(self, catalogo: CatalogoComumView):
+        super().__init__()
+        self.catalogo = catalogo
+
+    async def on_submit(self, interaction: discord.Interaction):
+        familia = str(self.familia.value).strip()
+        if not familia:
+            return await interaction.response.send_message("Informe a família.", ephemeral=True)
+        guild = interaction.guild
+        destination = find_alaska_order_records(guild) if guild and guild.id == ALASKA_GUILD_ID else None
+        if destination is None:
+            return await interaction.response.send_message("Canal de confirmação indisponível.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        async with self.catalogo.lock:
+            if self.catalogo.sent or self.catalogo.is_finished() or not self.catalogo.quantidades:
+                return await interaction.edit_original_response(content="Esta seleção está vazia ou foi encerrada.")
+            linhas = []
+            brl = usd = 0
+            for chave, (nome, _, preco_brl, preco_usd, _) in CATALOGO_COMUM.items():
+                qtd = self.catalogo.quantidades.get(chave, 0)
+                if qtd:
+                    linhas.append(f"**{qtd} × {nome}** — {catalogo_preco(qtd * preco_brl, qtd * preco_usd)}")
+                    brl += qtd * preco_brl
+                    usd += qtd * preco_usd
+            embed = discord.Embed(title="📦 Encomenda Alaska", color=discord.Color.blue(), timestamp=datetime.now(timezone.utc))
+            embed.add_field(name="Solicitante", value=interaction.user.mention, inline=False)
+            embed.add_field(name="Família", value=familia, inline=False)
+            embed.add_field(name="Produtos", value="\n".join(linhas), inline=False)
+            embed.add_field(name="Valor total da encomenda", value=catalogo_preco(brl, usd), inline=False)
+            embed.add_field(name="Status", value="⏳ Pendente", inline=False)
+            embed.set_footer(text=f"Pedido de {interaction.user.id}")
+            try:
+                await destination.send(embed=embed, view=AlaskaOrderDeliveryView(), allowed_mentions=discord.AllowedMentions.none())
+            except discord.HTTPException:
+                log.exception("Falha ao registrar encomenda do catálogo Alaska.")
+                return await interaction.edit_original_response(content="Não consegui registrar a encomenda. Tente novamente.")
+            self.catalogo.sent = True
+            self.catalogo.stop()
+            if interaction.message:
+                try:
+                    await interaction.message.edit(content="✅ Encomenda enviada.", embed=None, view=None)
+                except discord.HTTPException:
+                    pass
+        await interaction.edit_original_response(content=f"✅ Encomenda registrada em {destination.mention}.")
+
 class CatalogoComumView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=600)
         self.selecionados: list[str] = []
         self.quantidades: dict[str, int] = {}
+        self.lock = asyncio.Lock()
+        self.sent = False
+        self.enviar.disabled = True
         self.editar_quantidades.disabled = True
 
     def render(self) -> discord.Embed:
@@ -2559,6 +2610,7 @@ class CatalogoComumView(discord.ui.View):
         embed.add_field(name="Total", value=catalogo_preco(total_brl, total_usd), inline=False)
         embed.set_footer(text="Use quantidade 0 para remover um produto. A seleção dura 10 minutos.")
         self.editar_quantidades.disabled = not self.selecionados
+        self.enviar.disabled = not bool(self.quantidades)
         return embed
 
     @discord.ui.select(
@@ -2577,6 +2629,12 @@ class CatalogoComumView(discord.ui.View):
         if not self.selecionados:
             return await interaction.response.send_message("Selecione produtos primeiro.", ephemeral=True)
         await interaction.response.send_modal(CatalogoQuantidadesModal(self))
+
+    @discord.ui.button(label="Enviar encomenda", style=discord.ButtonStyle.success)
+    async def enviar(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.quantidades:
+            return await interaction.response.send_message("Adicione produtos primeiro.", ephemeral=True)
+        await interaction.response.send_modal(CatalogoEnviarModal(self))
 
     @discord.ui.button(label="Limpar carrinho", style=discord.ButtonStyle.secondary)
     async def limpar(self, interaction: discord.Interaction, button: discord.ui.Button):
