@@ -517,6 +517,7 @@ class StrykeBot(commands.Bot):
         self.add_view(AlaskaIdentificationView())
         self.add_view(AlaskaReviewView())
         self.add_view(AlaskaOrderPanelView())
+        self.add_view(CatalogoPainelView())
         self.add_view(AlaskaOrderDeliveryView())
         self.add_view(IdentificationReviewView())
         self.add_view(WeeklyMetaControlView())
@@ -547,6 +548,7 @@ class StrykeBot(commands.Bot):
                     await ensure_alaska_identification_panel(guild, self.user)
                     await upgrade_alaska_identification_records(guild, self.user)
                     await ensure_alaska_order_panel(guild, self.user)
+                    await ensure_catalogo_painel(guild, self.user)
                 continue
             persist_discovered_ids(guild)
             await self.ensure_panel(guild)
@@ -2587,6 +2589,49 @@ async def catalogo(interaction: discord.Interaction):
         return await interaction.response.send_message("Este catálogo está disponível na Alaska.", ephemeral=True)
     view = CatalogoComumView()
     await interaction.response.send_message(embed=view.render(), view=view, ephemeral=True)
+
+
+CATALOGO_PAINEL_MARCADOR = "Catálogo comum • Alaska"
+
+
+def catalogo_painel_embed() -> discord.Embed:
+    embed = discord.Embed(
+        title="🛍️ Catálogo Alaska",
+        description="Explore os produtos abaixo. Clique em **Abrir catálogo** para selecionar vários itens e calcular o total.",
+        color=discord.Color.from_rgb(32, 151, 143),
+    )
+    for nome, descricao, brl, usd, emoji in CATALOGO_COMUM.values():
+        embed.add_field(name=f"{emoji} {nome}", value=f"{descricao}\n{catalogo_preco(brl, usd)}", inline=True)
+    embed.set_footer(text=CATALOGO_PAINEL_MARCADOR)
+    return embed
+
+
+class CatalogoPainelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Abrir catálogo", emoji="🛍️", style=discord.ButtonStyle.primary, custom_id="catalogo:comum:abrir:v1")
+    async def abrir(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.guild_id != ALASKA_GUILD_ID:
+            return await interaction.response.send_message("Catálogo disponível na Alaska.", ephemeral=True)
+        view = CatalogoComumView()
+        await interaction.response.send_message(embed=view.render(), view=view, ephemeral=True)
+
+
+async def ensure_catalogo_painel(guild: discord.Guild, bot_user: discord.ClientUser):
+    channel = guild.get_channel(ALASKA_ORDER_CHANNEL_ID)
+    if not isinstance(channel, discord.TextChannel):
+        return
+    embed = catalogo_painel_embed()
+    try:
+        async for message in channel.history(limit=100):
+            if message.author.id == bot_user.id and any(e.footer.text == CATALOGO_PAINEL_MARCADOR for e in message.embeds):
+                await message.edit(embed=embed, view=CatalogoPainelView())
+                return
+        await channel.send(embed=embed, view=CatalogoPainelView())
+        log.info("Painel do catálogo comum publicado.")
+    except discord.HTTPException:
+        log.exception("Falha ao publicar o painel do catálogo comum.")
 
 
 if __name__ == "__main__":
