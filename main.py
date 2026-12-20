@@ -288,6 +288,121 @@ async def ensure_alaska_identification_panel(guild: discord.Guild, bot_user: dis
         log.exception("Falha ao publicar painel Alaska.")
 
 
+
+ALASKA_ORDER_CHANNEL_ID = 1584195226577281045
+ALASKA_ORDER_RECORD_NAME = "cofirmacao-encomendas"
+ALASKA_ORDER_PANEL_MARKER = "alaska:orders-panel:v1"
+ALASKA_ORDER_LOCK = asyncio.Lock()
+
+
+def find_alaska_order_records(guild: discord.Guild) -> discord.TextChannel | None:
+    matches = [c for c in guild.text_channels if norm(c.name) == norm(ALASKA_ORDER_RECORD_NAME)]
+    return matches[0] if len(matches) == 1 else None
+
+
+class AlaskaOrderModal(discord.ui.Modal, title="Fazer encomenda"):
+    item = discord.ui.TextInput(label="O que deseja encomendar?", max_length=150)
+    quantidade = discord.ui.TextInput(label="Quantidade", max_length=4)
+    detalhes = discord.ui.TextInput(label="Observações", required=False, max_length=500, style=discord.TextStyle.paragraph)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        if guild is None or guild.id != ALASKA_GUILD_ID or interaction.channel_id != ALASKA_ORDER_CHANNEL_ID:
+            return await interaction.response.send_message("Use o painel de encomendas da Alaska.", ephemeral=True)
+        item = str(self.item.value).strip()
+        quantity = str(self.quantidade.value).strip()
+        if not item or not re.fullmatch(r"[0-9]{1,4}", quantity) or not 1 <= int(quantity) <= 9999:
+            return await interaction.response.send_message("Informe o item e uma quantidade entre 1 e 9999.", ephemeral=True)
+        destination = find_alaska_order_records(guild)
+        if destination is None:
+            return await interaction.response.send_message("Não encontrei o canal confirmação encomendas. Avise a equipe.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        embed = discord.Embed(title="📦 Encomenda Alaska", color=discord.Color.blue(), timestamp=datetime.now(timezone.utc))
+        embed.add_field(name="Solicitante", value=interaction.user.mention, inline=False)
+        embed.add_field(name="Item", value=item, inline=True)
+        embed.add_field(name="Quantidade", value=quantity, inline=True)
+        details = str(self.detalhes.value).strip()
+        if details:
+            embed.add_field(name="Observações", value=details, inline=False)
+        embed.add_field(name="Status", value="⏳ Pendente", inline=False)
+        embed.set_footer(text=f"Pedido de {interaction.user.id}")
+        try:
+            await destination.send(embed=embed, view=AlaskaOrderDeliveryView(), allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            log.exception("Falha ao publicar encomenda Alaska.")
+            return await interaction.edit_original_response(content="Não consegui registrar a encomenda. Avise a equipe.")
+        await interaction.edit_original_response(content="Encomenda registrada.")
+        await asyncio.sleep(10)
+        try:
+            await interaction.delete_original_response()
+        except discord.HTTPException:
+            pass
+
+
+class AlaskaOrderPanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Fazer encomenda", emoji="📦", style=discord.ButtonStyle.primary, custom_id="alaska:orders:open:v1")
+    async def open_order(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.guild_id != ALASKA_GUILD_ID or interaction.channel_id != ALASKA_ORDER_CHANNEL_ID:
+            return await interaction.response.send_message("Use o canal de encomendas da Alaska.", ephemeral=True)
+        await interaction.response.send_modal(AlaskaOrderModal())
+
+
+class AlaskaOrderDeliveryView(discord.ui.View):
+    def __init__(self, delivered: bool = False):
+        super().__init__(timeout=None)
+        if delivered:
+            for child in self.children:
+                child.disabled = True
+
+    @discord.ui.button(label="Entregue", emoji="✅", style=discord.ButtonStyle.success, custom_id="alaska:orders:delivered:v1")
+    async def delivered(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        destination = find_alaska_order_records(guild) if guild and guild.id == ALASKA_GUILD_ID else None
+        if (destination is None or interaction.channel_id != destination.id
+                or not isinstance(interaction.user, discord.Member)
+                or not destination.permissions_for(interaction.user).manage_messages):
+            return await interaction.response.send_message("Somente a equipe pode marcar a entrega.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        async with ALASKA_ORDER_LOCK:
+            try:
+                message = await destination.fetch_message(interaction.message.id)
+                if message.author.id != interaction.client.user.id or not message.embeds:
+                    return await interaction.followup.send("Encomenda não encontrada.", ephemeral=True)
+                embed = message.embeds[0].copy()
+                index = next((i for i, field in enumerate(embed.fields) if field.name == "Status"), None)
+                if index is None or embed.fields[index].value != "⏳ Pendente":
+                    return await interaction.followup.send("Esta encomenda já foi atualizada.", ephemeral=True)
+                embed.set_field_at(index, name="Status", value="✅ Entregue", inline=False)
+                embed.add_field(name="Entregue por", value=interaction.user.mention, inline=False)
+                embed.color = discord.Color.green()
+                await message.edit(embed=embed, view=AlaskaOrderDeliveryView(delivered=True), allowed_mentions=discord.AllowedMentions.none())
+            except discord.HTTPException:
+                log.exception("Falha ao atualizar encomenda Alaska.")
+                return await interaction.followup.send("Não consegui atualizar a encomenda.", ephemeral=True)
+        await interaction.followup.send("Entrega registrada.", ephemeral=True)
+
+
+async def ensure_alaska_order_panel(guild: discord.Guild, bot_user: discord.ClientUser):
+    channel = guild.get_channel(ALASKA_ORDER_CHANNEL_ID)
+    if not isinstance(channel, discord.TextChannel):
+        log.warning("Canal de encomendas Alaska indisponível.")
+        return
+    embed = discord.Embed(title="📦 Encomendas Alaska", description="Clique no botão para registrar uma encomenda.", color=discord.Color.blue())
+    embed.set_footer(text=ALASKA_ORDER_PANEL_MARKER)
+    try:
+        async for message in channel.history(limit=100):
+            if message.author.id == bot_user.id and any(e.footer.text == ALASKA_ORDER_PANEL_MARKER for e in message.embeds):
+                await message.edit(embed=embed, view=AlaskaOrderPanelView())
+                return
+        await channel.send(embed=embed, view=AlaskaOrderPanelView())
+        log.info("Painel de encomendas Alaska publicado.")
+    except discord.HTTPException:
+        log.exception("Falha ao publicar painel de encomendas Alaska.")
+
+
 class StrykeBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
@@ -301,6 +416,8 @@ class StrykeBot(commands.Bot):
         self.add_view(IdentificationPanelView())
         self.add_view(AlaskaIdentificationView())
         self.add_view(AlaskaReviewView())
+        self.add_view(AlaskaOrderPanelView())
+        self.add_view(AlaskaOrderDeliveryView())
         self.add_view(IdentificationReviewView())
         self.add_view(WeeklyMetaControlView())
         if GUILD_ID.isdigit():
@@ -329,6 +446,7 @@ class StrykeBot(commands.Bot):
                 if self.user:
                     await ensure_alaska_identification_panel(guild, self.user)
                     await upgrade_alaska_identification_records(guild, self.user)
+                    await ensure_alaska_order_panel(guild, self.user)
                 continue
             persist_discovered_ids(guild)
             await self.ensure_panel(guild)
