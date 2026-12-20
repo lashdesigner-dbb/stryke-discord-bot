@@ -301,7 +301,7 @@ def find_alaska_order_records(guild: discord.Guild) -> discord.TextChannel | Non
 
 
 class AlaskaOrderModal(discord.ui.Modal, title="Fazer encomenda"):
-    item = discord.ui.TextInput(label="O que deseja encomendar?", max_length=150)
+    familia = discord.ui.TextInput(label="Família", max_length=150)
     quantidade = discord.ui.TextInput(label="Quantidade", max_length=100)
     detalhes = discord.ui.TextInput(label="Observações", required=False, max_length=500, style=discord.TextStyle.paragraph)
 
@@ -309,17 +309,17 @@ class AlaskaOrderModal(discord.ui.Modal, title="Fazer encomenda"):
         guild = interaction.guild
         if guild is None or guild.id != ALASKA_GUILD_ID or interaction.channel_id != ALASKA_ORDER_CHANNEL_ID:
             return await interaction.response.send_message("Use o painel de encomendas da Alaska.", ephemeral=True)
-        item = str(self.item.value).strip()
+        familia = str(self.familia.value).strip()
         quantity = str(self.quantidade.value).strip()
-        if not item or not quantity:
-            return await interaction.response.send_message("Informe o item e a quantidade.", ephemeral=True)
+        if not familia or not quantity:
+            return await interaction.response.send_message("Informe a família e a quantidade.", ephemeral=True)
         destination = find_alaska_order_records(guild)
         if destination is None:
             return await interaction.response.send_message("Não encontrei o canal confirmação encomendas. Avise a equipe.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
         embed = discord.Embed(title="📦 Encomenda Alaska", color=discord.Color.blue(), timestamp=datetime.now(timezone.utc))
         embed.add_field(name="Solicitante", value=interaction.user.mention, inline=False)
-        embed.add_field(name="Item", value=item, inline=True)
+        embed.add_field(name="Família", value=familia, inline=True)
         embed.add_field(name="Quantidade", value=quantity, inline=True)
         details = str(self.detalhes.value).strip()
         if details:
