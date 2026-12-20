@@ -143,6 +143,81 @@ def find_identification_storage_channel(guild: discord.Guild) -> discord.TextCha
     return named[0] if len(named) == 1 else None
 
 
+
+# Alaska registration is independent of the STRYKE registration workflow.
+ALASKA_GUILD_ID = 1556572125681164370
+ALASKA_IDENTIFICATION_CHANNEL_ID = 1573768521417105449
+ALASKA_RECORD_CHANNEL_ID = 1584304902707085362
+ALASKA_PANEL_MARKER = "alaska:identification-panel:v1"
+
+
+class AlaskaIdentificationModal(discord.ui.Modal, title="Identificação Alaska"):
+    nome = discord.ui.TextInput(label="Nome no jogo", max_length=80)
+    vulgo = discord.ui.TextInput(label="Vulgo", max_length=100)
+    passaporte = discord.ui.TextInput(label="Passaporte no jogo", max_length=32)
+    cell = discord.ui.TextInput(label="Celular no jogo", max_length=100)
+    recrutador = discord.ui.TextInput(label="Recrutador", max_length=100)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        if guild is None or guild.id != ALASKA_GUILD_ID:
+            return await interaction.response.send_message("Use o painel da Alaska.", ephemeral=True)
+        values = [
+            ("Nome no jogo", str(self.nome.value).strip()),
+            ("Vulgo", str(self.vulgo.value).strip()),
+            ("Passaporte", str(self.passaporte.value).strip()),
+            ("Celular no jogo", str(self.cell.value).strip()),
+            ("Recrutador", str(self.recrutador.value).strip()),
+        ]
+        if any(not value for _, value in values):
+            return await interaction.response.send_message("Preencha todos os campos.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        destination = guild.get_channel(ALASKA_RECORD_CHANNEL_ID)
+        if not isinstance(destination, discord.TextChannel):
+            return await interaction.followup.send("Canal identificação-acc indisponível. Avise a equipe.", ephemeral=True)
+        embed = discord.Embed(title="❄️ Identificação Alaska", color=discord.Color.blue(), timestamp=datetime.now(timezone.utc))
+        embed.add_field(name="Membro", value=interaction.user.mention, inline=False)
+        for label, value in values:
+            embed.add_field(name=label, value=value, inline=True)
+        embed.set_footer(text=f"ID Discord: {interaction.user.id}")
+        try:
+            await destination.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            log.exception("Falha ao enviar identificação Alaska.")
+            return await interaction.followup.send("Não consegui enviar o cadastro. Avise a equipe.", ephemeral=True)
+        await interaction.followup.send("Identificação enviada para identificação-acc.", ephemeral=True)
+
+
+class AlaskaIdentificationView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Registrar identificação", emoji="❄️", style=discord.ButtonStyle.primary, custom_id="alaska:identify:v1")
+    async def register(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.guild_id != ALASKA_GUILD_ID or interaction.channel_id != ALASKA_IDENTIFICATION_CHANNEL_ID:
+            return await interaction.response.send_message("Use o canal de identificação da Alaska.", ephemeral=True)
+        await interaction.response.send_modal(AlaskaIdentificationModal())
+
+
+async def ensure_alaska_identification_panel(guild: discord.Guild, bot_user: discord.ClientUser):
+    channel = guild.get_channel(ALASKA_IDENTIFICATION_CHANNEL_ID)
+    if not isinstance(channel, discord.TextChannel):
+        log.warning("Canal de identificação da Alaska indisponível.")
+        return
+    embed = discord.Embed(title="❄️ Identificação Alaska", description="Clique no botão e preencha seus dados do jogo. O registro será enviado para identificação-acc.", color=discord.Color.blue())
+    embed.set_footer(text=ALASKA_PANEL_MARKER)
+    try:
+        async for message in channel.history(limit=100):
+            if message.author.id == bot_user.id and any(e.footer.text == ALASKA_PANEL_MARKER for e in message.embeds):
+                await message.edit(embed=embed, view=AlaskaIdentificationView())
+                log.info("Painel Alaska atualizado.")
+                return
+        await channel.send(embed=embed, view=AlaskaIdentificationView())
+        log.info("Painel Alaska publicado.")
+    except discord.HTTPException:
+        log.exception("Falha ao publicar painel Alaska.")
+
+
 class StrykeBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
@@ -154,6 +229,7 @@ class StrykeBot(commands.Bot):
         self.add_view(CloseTicketView())
         self.add_view(MetaTrackerView())
         self.add_view(IdentificationPanelView())
+        self.add_view(AlaskaIdentificationView())
         self.add_view(IdentificationReviewView())
         self.add_view(WeeklyMetaControlView())
         if GUILD_ID.isdigit():
@@ -178,6 +254,10 @@ class StrykeBot(commands.Bot):
             log.info("Conectado como %s (ID %s).", self.user.name, self.user.id)
         for guild in self.guilds:
             log.info("Servidor acessível: %s (ID %s).", guild.name, guild.id)
+            if guild.id == ALASKA_GUILD_ID:
+                if self.user:
+                    await ensure_alaska_identification_panel(guild, self.user)
+                continue
             persist_discovered_ids(guild)
             await self.ensure_panel(guild)
             await self.ensure_identification_panel(guild)
@@ -196,6 +276,7 @@ class StrykeBot(commands.Bot):
     async def on_message(self, message: discord.Message):
         if (
             message.guild is None
+            or message.guild.id == ALASKA_GUILD_ID
             or not CAPTURE_MANUAL_IDENTIFICATIONS
             or message.author.bot
             or not isinstance(message.channel, discord.TextChannel)
