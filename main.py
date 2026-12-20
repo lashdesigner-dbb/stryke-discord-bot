@@ -2476,9 +2476,11 @@ async def meta(interaction: discord.Interaction):
 
 # Catálogo independente de produtos comuns.
 CATALOGO_COMUM = {
-    "luvas": ("Luvas pretas", "Par de luvas pretas.", 5000, 4500, "🧤"),
-    "casaco": ("Casaco de capuz polar", "Casaco com capuz.", 5000, 4500, "🧥"),
-    "metal": ("Metal", "Metal.", 80, 69, "🪨"),
+    "uno": ("Fiat Uno", "Modelo do catálogo do jogo.", 5000, 4500, "🚗"),
+    "gol": ("Volkswagen Gol", "Modelo do catálogo do jogo.", 7000, 6300, "🚗"),
+    "civic": ("Honda Civic", "Modelo do catálogo do jogo.", 15000, 13600, "🚗"),
+    "celta": ("Chevrolet Celta", "Modelo do catálogo do jogo.", 2500, 2200, "🚗"),
+    "palio": ("Fiat Palio", "Modelo do catálogo do jogo.", 5000, 4500, "🚗"),
 }
 
 
@@ -2531,7 +2533,7 @@ class CatalogoComumView(discord.ui.View):
 
     def render(self) -> discord.Embed:
         embed = discord.Embed(
-            title="🛍️ Catálogo de produtos",
+            title="🚗 Catálogo de carros",
             description="Selecione vários produtos no menu para ver os detalhes. Depois, informe as quantidades.",
             color=discord.Color.from_rgb(32, 151, 143),
         )
@@ -2579,7 +2581,7 @@ class CatalogoComumView(discord.ui.View):
         await interaction.response.edit_message(embed=self.render(), view=self)
 
 
-@bot.tree.command(name="catalogo", description="Abre o catálogo interativo de produtos comuns.")
+@bot.tree.command(name="catalogo", description="Abre o catálogo interativo de carros.")
 @app_commands.guild_only()
 async def catalogo(interaction: discord.Interaction):
     if interaction.guild_id != ALASKA_GUILD_ID:
@@ -2593,8 +2595,8 @@ CATALOGO_PAINEL_MARCADOR = "Catálogo comum • Alaska"
 
 def catalogo_painel_embed() -> discord.Embed:
     embed = discord.Embed(
-        title="🛍️ Catálogo Alaska",
-        description="Explore os produtos abaixo. Clique em **Abrir catálogo** para selecionar vários itens e calcular o total.",
+        title="🚗 Catálogo de carros Alaska",
+        description="Explore os carros do jogo. Clique em **Abrir catálogo** para selecionar modelos e calcular o total.",
         color=discord.Color.from_rgb(32, 151, 143),
     )
     for nome, descricao, brl, usd, emoji in CATALOGO_COMUM.values():
