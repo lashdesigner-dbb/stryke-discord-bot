@@ -300,42 +300,142 @@ def find_alaska_order_records(guild: discord.Guild) -> discord.TextChannel | Non
     return matches[0] if len(matches) == 1 else None
 
 
-class AlaskaOrderModal(discord.ui.Modal, title="Fazer encomenda"):
-    familia = discord.ui.TextInput(label="Família", max_length=150)
-    quantidade = discord.ui.TextInput(label="Quantidade", max_length=100)
-    valor_total = discord.ui.TextInput(label="Valor total da encomenda", max_length=100)
+# Preços unitários da tabela de encomendas.
+ALASKA_ORDER_PRODUCTS = {
+    "abracadeira": ("Abraçadeira", 5000, 4500),
+    "capuz": ("Capuz preto", 5000, 4500),
+    "corda": ("Corda", 5000, 4500),
+    "controlador": ("Controlador", 7000, 6300),
+    "notebook": ("Notebook", 2500, 2200),
+    "pager": ("Pager", 15000, 13600),
+}
+
+
+def alaska_order_money(brl: int, usd: int) -> str:
+    return f"R$ {brl:,} | US$ {usd:,}".replace(",", ".")
+
+
+def alaska_order_summary(quantities: dict[str, int]) -> tuple[str, int, int]:
+    lines = []
+    brl_total = usd_total = 0
+    for key, (name, brl, usd) in ALASKA_ORDER_PRODUCTS.items():
+        quantity = quantities.get(key, 0)
+        if quantity:
+            brl_total += quantity * brl
+            usd_total += quantity * usd
+            lines.append(f"**{quantity} × {name}** — {alaska_order_money(quantity * brl, quantity * usd)}")
+    return "\n".join(lines) or "Nenhum produto selecionado.", brl_total, usd_total
+
+
+class AlaskaOrderQuantityModal(discord.ui.Modal, title="Quantidade do produto"):
+    quantidade = discord.ui.TextInput(label="Quantidade (0 para remover)", max_length=4)
+
+    def __init__(self, cart: AlaskaOrderCartView, product: str):
+        super().__init__()
+        self.cart = cart
+        self.product = product
+        self.quantidade.default = str(cart.quantities.get(product, 0))
+        self.title = ALASKA_ORDER_PRODUCTS[product][0][:45]
 
     async def on_submit(self, interaction: discord.Interaction):
-        guild = interaction.guild
-        if guild is None or guild.id != ALASKA_GUILD_ID or interaction.channel_id != ALASKA_ORDER_CHANNEL_ID:
-            return await interaction.response.send_message("Use o painel de encomendas da Alaska.", ephemeral=True)
+        value = str(self.quantidade.value).strip()
+        if not re.fullmatch(r"[0-9]{1,4}", value):
+            return await interaction.response.send_message("Informe um número inteiro de 0 a 9999.", ephemeral=True)
+        async with self.cart.lock:
+            if self.cart.sent or self.cart.is_finished():
+                return await interaction.response.send_message("Esta seleção foi encerrada.", ephemeral=True)
+            quantity = int(value)
+            if quantity:
+                self.cart.quantities[self.product] = quantity
+            else:
+                self.cart.quantities.pop(self.product, None)
+            await interaction.response.edit_message(embed=self.cart.make_embed(), view=self.cart)
+
+
+class AlaskaOrderConfirmModal(discord.ui.Modal, title="Confirmar encomenda"):
+    familia = discord.ui.TextInput(label="Família", max_length=150)
+
+    def __init__(self, cart: AlaskaOrderCartView):
+        super().__init__()
+        self.cart = cart
+
+    async def on_submit(self, interaction: discord.Interaction):
         familia = str(self.familia.value).strip()
-        quantity = str(self.quantidade.value).strip()
-        valor_total = str(self.valor_total.value).strip()
-        if not familia or not quantity or not valor_total:
-            return await interaction.response.send_message("Informe a família, a quantidade e o valor total.", ephemeral=True)
-        destination = find_alaska_order_records(guild)
+        if not familia:
+            return await interaction.response.send_message("Informe a família.", ephemeral=True)
+        guild = interaction.guild
+        destination = find_alaska_order_records(guild) if guild and guild.id == ALASKA_GUILD_ID else None
         if destination is None:
-            return await interaction.response.send_message("Não encontrei o canal confirmação encomendas. Avise a equipe.", ephemeral=True)
+            return await interaction.response.send_message("Canal de confirmação indisponível.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
-        embed = discord.Embed(title="📦 Encomenda Alaska", color=discord.Color.blue(), timestamp=datetime.now(timezone.utc))
-        embed.add_field(name="Solicitante", value=interaction.user.mention, inline=False)
-        embed.add_field(name="Família", value=familia, inline=True)
-        embed.add_field(name="Quantidade", value=quantity, inline=True)
-        embed.add_field(name="Valor total da encomenda", value=valor_total, inline=False)
-        embed.add_field(name="Status", value="⏳ Pendente", inline=False)
-        embed.set_footer(text=f"Pedido de {interaction.user.id}")
-        try:
-            await destination.send(embed=embed, view=AlaskaOrderDeliveryView(), allowed_mentions=discord.AllowedMentions.none())
-        except discord.HTTPException:
-            log.exception("Falha ao publicar encomenda Alaska.")
-            return await interaction.edit_original_response(content="Não consegui registrar a encomenda. Avise a equipe.")
-        await interaction.edit_original_response(content="Encomenda registrada.")
-        await asyncio.sleep(10)
-        try:
-            await interaction.delete_original_response()
-        except discord.HTTPException:
-            pass
+        async with self.cart.lock:
+            if self.cart.sent or self.cart.is_finished() or not self.cart.quantities:
+                return await interaction.edit_original_response(content="Esta seleção está vazia ou foi encerrada.")
+            lines, brl, usd = alaska_order_summary(self.cart.quantities)
+            embed = discord.Embed(title="📦 Encomenda Alaska", color=discord.Color.blue(), timestamp=datetime.now(timezone.utc))
+            embed.add_field(name="Solicitante", value=interaction.user.mention, inline=False)
+            embed.add_field(name="Família", value=familia, inline=False)
+            embed.add_field(name="Produtos", value=lines, inline=False)
+            embed.add_field(name="Valor total da encomenda", value=alaska_order_money(brl, usd), inline=False)
+            embed.add_field(name="Status", value="⏳ Pendente", inline=False)
+            embed.set_footer(text=f"Pedido de {interaction.user.id}")
+            try:
+                await destination.send(embed=embed, view=AlaskaOrderDeliveryView(), allowed_mentions=discord.AllowedMentions.none())
+            except discord.HTTPException:
+                log.exception("Falha ao registrar encomenda Alaska.")
+                return await interaction.edit_original_response(content="Não consegui registrar a encomenda. Tente novamente.")
+            self.cart.sent = True
+            self.cart.stop()
+            if interaction.message:
+                try:
+                    await interaction.message.edit(content="✅ Encomenda enviada.", embed=None, view=None)
+                except discord.HTTPException:
+                    pass
+        await interaction.edit_original_response(content="✅ Encomenda registrada.")
+
+
+class AlaskaOrderCartView(discord.ui.View):
+    def __init__(self, owner_id: int):
+        super().__init__(timeout=600)
+        self.owner_id = owner_id
+        self.quantities: dict[str, int] = {}
+        self.lock = asyncio.Lock()
+        self.sent = False
+        self.send_order.disabled = True
+
+    def make_embed(self) -> discord.Embed:
+        lines, brl, usd = alaska_order_summary(self.quantities)
+        embed = discord.Embed(title="📦 Calculadora de encomendas", description=lines, color=discord.Color.green())
+        embed.add_field(name="Total", value=alaska_order_money(brl, usd), inline=False)
+        embed.set_footer(text="Selecione um produto para definir a quantidade. Use 0 para remover.")
+        self.send_order.disabled = not bool(self.quantities)
+        return embed
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message("Esta seleção pertence a outra pessoa.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.select(
+        placeholder="Escolha um produto",
+        options=[discord.SelectOption(label=name, value=key, description=f"R$ {brl:,} | US$ {usd:,}".replace(",", "."))
+                 for key, (name, brl, usd) in ALASKA_ORDER_PRODUCTS.items()],
+    )
+    async def select_product(self, interaction: discord.Interaction, select: discord.ui.Select):
+        await interaction.response.send_modal(AlaskaOrderQuantityModal(self, select.values[0]))
+
+    @discord.ui.button(label="Enviar encomenda", style=discord.ButtonStyle.success)
+    async def send_order(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.quantities or self.sent:
+            return await interaction.response.send_message("Selecione pelo menos um produto.", ephemeral=True)
+        await interaction.response.send_modal(AlaskaOrderConfirmModal(self))
+
+    @discord.ui.button(label="Limpar", style=discord.ButtonStyle.secondary)
+    async def clear_cart(self, interaction: discord.Interaction, button: discord.ui.Button):
+        async with self.lock:
+            self.quantities.clear()
+            await interaction.response.edit_message(embed=self.make_embed(), view=self)
 
 
 class AlaskaOrderPanelView(discord.ui.View):
@@ -346,7 +446,8 @@ class AlaskaOrderPanelView(discord.ui.View):
     async def open_order(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.guild_id != ALASKA_GUILD_ID or interaction.channel_id != ALASKA_ORDER_CHANNEL_ID:
             return await interaction.response.send_message("Use o canal de encomendas da Alaska.", ephemeral=True)
-        await interaction.response.send_modal(AlaskaOrderModal())
+        cart = AlaskaOrderCartView(interaction.user.id)
+        await interaction.response.send_message(embed=cart.make_embed(), view=cart, ephemeral=True)
 
 
 class AlaskaOrderDeliveryView(discord.ui.View):
@@ -389,7 +490,7 @@ async def ensure_alaska_order_panel(guild: discord.Guild, bot_user: discord.Clie
     if not isinstance(channel, discord.TextChannel):
         log.warning("Canal de encomendas Alaska indisponível.")
         return
-    embed = discord.Embed(title="📦 Encomendas Alaska", description="Clique no botão para registrar uma encomenda.", color=discord.Color.blue())
+    embed = discord.Embed(title="📦 Encomendas Alaska", description="Clique em Fazer encomenda para abrir a calculadora, escolher produtos e somar os valores automaticamente.", color=discord.Color.blue())
     embed.set_footer(text=ALASKA_ORDER_PANEL_MARKER)
     try:
         async for message in channel.history(limit=100):
