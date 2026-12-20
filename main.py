@@ -302,7 +302,7 @@ def find_alaska_order_records(guild: discord.Guild) -> discord.TextChannel | Non
 
 class AlaskaOrderModal(discord.ui.Modal, title="Fazer encomenda"):
     item = discord.ui.TextInput(label="O que deseja encomendar?", max_length=150)
-    quantidade = discord.ui.TextInput(label="Quantidade", max_length=4)
+    quantidade = discord.ui.TextInput(label="Quantidade", max_length=100)
     detalhes = discord.ui.TextInput(label="Observações", required=False, max_length=500, style=discord.TextStyle.paragraph)
 
     async def on_submit(self, interaction: discord.Interaction):
@@ -311,8 +311,8 @@ class AlaskaOrderModal(discord.ui.Modal, title="Fazer encomenda"):
             return await interaction.response.send_message("Use o painel de encomendas da Alaska.", ephemeral=True)
         item = str(self.item.value).strip()
         quantity = str(self.quantidade.value).strip()
-        if not item or not re.fullmatch(r"[0-9]{1,4}", quantity) or not 1 <= int(quantity) <= 9999:
-            return await interaction.response.send_message("Informe o item e uma quantidade entre 1 e 9999.", ephemeral=True)
+        if not item or not quantity:
+            return await interaction.response.send_message("Informe o item e a quantidade.", ephemeral=True)
         destination = find_alaska_order_records(guild)
         if destination is None:
             return await interaction.response.send_message("Não encontrei o canal confirmação encomendas. Avise a equipe.", ephemeral=True)
