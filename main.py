@@ -159,11 +159,13 @@ class AlaskaReviewView(discord.ui.View):
                 child.disabled = True
 
     async def decide(self, interaction: discord.Interaction, approved: bool):
+        log.info("Revisão Alaska iniciada (aprovar=%s).", approved)
         if (interaction.guild_id != ALASKA_GUILD_ID
                 or interaction.channel_id != ALASKA_RECORD_CHANNEL_ID
                 or not isinstance(interaction.user, discord.Member)
                 or not isinstance(interaction.channel, discord.TextChannel)
                 or not interaction.channel.permissions_for(interaction.user).manage_messages):
+            log.info("Revisão Alaska sem permissão para o membro.")
             return await interaction.response.send_message("Somente a equipe pode analisar este cadastro.", ephemeral=True)
         await interaction.response.defer(ephemeral=True, thinking=True)
         async with IDENTIFICATION_LOCK:
