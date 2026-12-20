@@ -2472,6 +2472,123 @@ async def meta(interaction: discord.Interaction):
         await interaction.followup.send("O Discord não conseguiu publicar o painel agora.", ephemeral=True)
 
 
+# Catálogo independente de produtos comuns.
+CATALOGO_COMUM = {
+    "caderno": ("Caderno", "Caderno para anotações.", 18, 4, "📓"),
+    "caneta": ("Caneta", "Caneta esferográfica.", 5, 1, "🖊️"),
+    "mochila": ("Mochila", "Mochila para uso diário.", 120, 25, "🎒"),
+    "garrafa": ("Garrafa", "Garrafa reutilizável.", 35, 8, "💧"),
+    "luminaria": ("Luminária", "Luminária de mesa.", 85, 18, "💡"),
+    "mouse": ("Mouse", "Mouse para computador.", 65, 14, "🖱️"),
+}
+
+
+def catalogo_preco(brl: int, usd: int) -> str:
+    return f"R$ {brl:,} | US$ {usd:,}".replace(",", ".")
+
+
+class CatalogoQuantidadesModal(discord.ui.Modal, title="Quantidades dos produtos"):
+    def __init__(self, catalogo: CatalogoComumView):
+        super().__init__()
+        self.catalogo = catalogo
+        self.produtos = tuple(catalogo.selecionados)
+        inicial = "\n".join(f"{CATALOGO_COMUM[k][0]}: {catalogo.quantidades.get(k, 1)}" for k in self.produtos)
+        self.entrada = discord.ui.TextInput(
+            label="Quantidade de cada produto",
+            style=discord.TextStyle.paragraph,
+            default=inicial,
+            max_length=500,
+            placeholder="Caderno: 2",
+        )
+        self.add_item(self.entrada)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        nomes = {CATALOGO_COMUM[k][0].casefold(): k for k in self.produtos}
+        valores = {}
+        for linha in str(self.entrada.value).splitlines():
+            nome, separador, quantidade = linha.partition(":")
+            chave = nomes.get(nome.strip().casefold())
+            quantidade = quantidade.strip()
+            if not separador or chave is None or chave in valores or not re.fullmatch(r"[0-9]{1,4}", quantidade):
+                return await interaction.response.send_message("Mantenha os nomes e informe uma quantidade de 0 a 9999 por linha.", ephemeral=True)
+            valores[chave] = int(quantidade)
+        if set(valores) != set(self.produtos):
+            return await interaction.response.send_message("Preencha uma linha para cada produto selecionado.", ephemeral=True)
+        for chave, quantidade in valores.items():
+            if quantidade:
+                self.catalogo.quantidades[chave] = quantidade
+            else:
+                self.catalogo.quantidades.pop(chave, None)
+        self.catalogo.selecionados = list(self.produtos)
+        await interaction.response.edit_message(embed=self.catalogo.render(), view=self.catalogo)
+
+
+class CatalogoComumView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=600)
+        self.selecionados: list[str] = []
+        self.quantidades: dict[str, int] = {}
+        self.editar_quantidades.disabled = True
+
+    def render(self) -> discord.Embed:
+        embed = discord.Embed(
+            title="🛍️ Catálogo de produtos",
+            description="Selecione vários produtos no menu para ver os detalhes. Depois, informe as quantidades.",
+            color=discord.Color.from_rgb(32, 151, 143),
+        )
+        if self.selecionados:
+            detalhes = []
+            for chave in self.selecionados:
+                nome, descricao, brl, usd, emoji = CATALOGO_COMUM[chave]
+                detalhes.append(f"{emoji} **{nome}** — {descricao}\n{catalogo_preco(brl, usd)} por unidade")
+            embed.add_field(name="Produtos selecionados", value="\n\n".join(detalhes), inline=False)
+        linhas = []
+        total_brl = total_usd = 0
+        for chave, (nome, _, brl, usd, emoji) in CATALOGO_COMUM.items():
+            qtd = self.quantidades.get(chave, 0)
+            if qtd:
+                linhas.append(f"{emoji} {qtd} × {nome} — {catalogo_preco(qtd * brl, qtd * usd)}")
+                total_brl += qtd * brl
+                total_usd += qtd * usd
+        embed.add_field(name="Carrinho", value="\n".join(linhas) or "Nenhum produto adicionado.", inline=False)
+        embed.add_field(name="Total", value=catalogo_preco(total_brl, total_usd), inline=False)
+        embed.set_footer(text="Use quantidade 0 para remover um produto. A seleção dura 10 minutos.")
+        self.editar_quantidades.disabled = not self.selecionados
+        return embed
+
+    @discord.ui.select(
+        placeholder="Selecione um ou mais produtos",
+        min_values=1,
+        max_values=len(CATALOGO_COMUM),
+        options=[discord.SelectOption(label=nome, value=chave, emoji=emoji, description=catalogo_preco(brl, usd))
+                 for chave, (nome, _, brl, usd, emoji) in CATALOGO_COMUM.items()],
+    )
+    async def escolher(self, interaction: discord.Interaction, select: discord.ui.Select):
+        self.selecionados = list(select.values)
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+    @discord.ui.button(label="Definir quantidades", style=discord.ButtonStyle.primary)
+    async def editar_quantidades(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.selecionados:
+            return await interaction.response.send_message("Selecione produtos primeiro.", ephemeral=True)
+        await interaction.response.send_modal(CatalogoQuantidadesModal(self))
+
+    @discord.ui.button(label="Limpar carrinho", style=discord.ButtonStyle.secondary)
+    async def limpar(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.quantidades.clear()
+        self.selecionados.clear()
+        await interaction.response.edit_message(embed=self.render(), view=self)
+
+
+@bot.tree.command(name="catalogo", description="Abre o catálogo interativo de produtos comuns.")
+@app_commands.guild_only()
+async def catalogo(interaction: discord.Interaction):
+    if interaction.guild_id != ALASKA_GUILD_ID:
+        return await interaction.response.send_message("Este catálogo está disponível na Alaska.", ephemeral=True)
+    view = CatalogoComumView()
+    await interaction.response.send_message(embed=view.render(), view=view, ephemeral=True)
+
+
 if __name__ == "__main__":
     if not TOKEN:
         raise SystemExit("DISCORD_TOKEN não está configurado. Copie .env.example para .env e adicione o token localmente; nunca o envie no chat.")
