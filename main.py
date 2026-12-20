@@ -2483,6 +2483,7 @@ CATALOGO_COMUM = {
     "aurora": ("Aurora", "Produto do catálogo do jogo.", 3500, 3100, "📦"),
     "avalanche": ("Avalanche", "Produto do catálogo do jogo.", 5000, 4500, "📦"),
     "controle": ("Controle remoto", "Produto do catálogo do jogo.", 7000, 6300, "📦"),
+    "chave": ("Chave", "Produto do catálogo do jogo.", 1200, 900, "📦"),
     "metal": ("Metal", "Produto do catálogo do jogo.", 80, 69, "📦"),
 }
 
