@@ -151,6 +151,49 @@ ALASKA_RECORD_CHANNEL_ID = 1584304902707085362
 ALASKA_PANEL_MARKER = "alaska:identification-panel:v1"
 
 
+class AlaskaReviewView(discord.ui.View):
+    def __init__(self, decided: bool = False):
+        super().__init__(timeout=None)
+        if decided:
+            for child in self.children:
+                child.disabled = True
+
+    async def decide(self, interaction: discord.Interaction, approved: bool):
+        if (interaction.guild_id != ALASKA_GUILD_ID
+                or interaction.channel_id != ALASKA_RECORD_CHANNEL_ID
+                or not isinstance(interaction.user, discord.Member)
+                or not isinstance(interaction.channel, discord.TextChannel)
+                or not interaction.channel.permissions_for(interaction.user).manage_messages):
+            return await interaction.response.send_message("Somente a equipe pode analisar este cadastro.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        async with IDENTIFICATION_LOCK:
+            try:
+                message = await interaction.channel.fetch_message(interaction.message.id)
+                if message.author.id != interaction.client.user.id or not message.embeds:
+                    return await interaction.followup.send("Cadastro não encontrado.", ephemeral=True)
+                embed = message.embeds[0].copy()
+                status_index = next((i for i, field in enumerate(embed.fields) if field.name == "Status"), None)
+                if status_index is None or embed.fields[status_index].value != "⏳ Aguardando análise":
+                    return await interaction.followup.send("Este cadastro já foi analisado.", ephemeral=True)
+                status = "✅ Aceito" if approved else "❌ Recusado"
+                embed.set_field_at(status_index, name="Status", value=status, inline=False)
+                embed.add_field(name="Analisado por", value=interaction.user.mention, inline=False)
+                embed.color = discord.Color.green() if approved else discord.Color.red()
+                await message.edit(embed=embed, view=AlaskaReviewView(decided=True), allowed_mentions=discord.AllowedMentions.none())
+            except discord.HTTPException:
+                log.exception("Falha ao analisar cadastro Alaska.")
+                return await interaction.followup.send("Não consegui atualizar o cadastro.", ephemeral=True)
+        await interaction.followup.send("Cadastro atualizado.", ephemeral=True)
+
+    @discord.ui.button(label="Aceitar", emoji="✅", style=discord.ButtonStyle.success, custom_id="alaska:review:approve:v1")
+    async def approve(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.decide(interaction, True)
+
+    @discord.ui.button(label="Recusar", emoji="❌", style=discord.ButtonStyle.danger, custom_id="alaska:review:reject:v1")
+    async def reject(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.decide(interaction, False)
+
+
 class AlaskaIdentificationModal(discord.ui.Modal, title="Identificação Alaska"):
     nome = discord.ui.TextInput(label="Nome no jogo", max_length=80)
     vulgo = discord.ui.TextInput(label="Vulgo", max_length=100)
@@ -179,13 +222,19 @@ class AlaskaIdentificationModal(discord.ui.Modal, title="Identificação Alaska"
         embed.add_field(name="Membro", value=interaction.user.mention, inline=False)
         for label, value in values:
             embed.add_field(name=label, value=value, inline=True)
+        embed.add_field(name="Status", value="⏳ Aguardando análise", inline=False)
         embed.set_footer(text=f"ID Discord: {interaction.user.id}")
         try:
-            await destination.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+            await destination.send(embed=embed, view=AlaskaReviewView(), allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException:
             log.exception("Falha ao enviar identificação Alaska.")
             return await interaction.followup.send("Não consegui enviar o cadastro. Avise a equipe.", ephemeral=True)
-        await interaction.followup.send("Identificação enviada para identificação-acc.", ephemeral=True)
+        await interaction.edit_original_response(content="Obrigado pela **identificação**")
+        await asyncio.sleep(10)
+        try:
+            await interaction.delete_original_response()
+        except discord.HTTPException:
+            log.warning("Não foi possível limpar a confirmação da identificação Alaska.")
 
 
 class AlaskaIdentificationView(discord.ui.View):
@@ -197,6 +246,25 @@ class AlaskaIdentificationView(discord.ui.View):
         if interaction.guild_id != ALASKA_GUILD_ID or interaction.channel_id != ALASKA_IDENTIFICATION_CHANNEL_ID:
             return await interaction.response.send_message("Use o canal de identificação da Alaska.", ephemeral=True)
         await interaction.response.send_modal(AlaskaIdentificationModal())
+
+
+async def upgrade_alaska_identification_records(guild: discord.Guild, bot_user: discord.ClientUser):
+    channel = guild.get_channel(ALASKA_RECORD_CHANNEL_ID)
+    if not isinstance(channel, discord.TextChannel):
+        return
+    try:
+        async for message in channel.history(limit=100):
+            if message.author.id != bot_user.id or not message.embeds:
+                continue
+            embed = message.embeds[0].copy()
+            if embed.title != "❄️ Identificação Alaska" or not (embed.footer.text or "").startswith("ID Discord: "):
+                continue
+            if any(field.name == "Status" for field in embed.fields):
+                continue
+            embed.add_field(name="Status", value="⏳ Aguardando análise", inline=False)
+            await message.edit(embed=embed, view=AlaskaReviewView(), allowed_mentions=discord.AllowedMentions.none())
+    except discord.HTTPException:
+        log.exception("Falha ao atualizar registros antigos da Alaska.")
 
 
 async def ensure_alaska_identification_panel(guild: discord.Guild, bot_user: discord.ClientUser):
@@ -230,6 +298,7 @@ class StrykeBot(commands.Bot):
         self.add_view(MetaTrackerView())
         self.add_view(IdentificationPanelView())
         self.add_view(AlaskaIdentificationView())
+        self.add_view(AlaskaReviewView())
         self.add_view(IdentificationReviewView())
         self.add_view(WeeklyMetaControlView())
         if GUILD_ID.isdigit():
@@ -257,6 +326,7 @@ class StrykeBot(commands.Bot):
             if guild.id == ALASKA_GUILD_ID:
                 if self.user:
                     await ensure_alaska_identification_panel(guild, self.user)
+                    await upgrade_alaska_identification_records(guild, self.user)
                 continue
             persist_discovered_ids(guild)
             await self.ensure_panel(guild)
