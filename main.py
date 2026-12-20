@@ -2476,12 +2476,9 @@ async def meta(interaction: discord.Interaction):
 
 # Catálogo independente de produtos comuns.
 CATALOGO_COMUM = {
-    "caderno": ("Caderno", "Caderno para anotações.", 18, 4, "📓"),
-    "caneta": ("Caneta", "Caneta esferográfica.", 5, 1, "🖊️"),
-    "mochila": ("Mochila", "Mochila para uso diário.", 120, 25, "🎒"),
-    "garrafa": ("Garrafa", "Garrafa reutilizável.", 35, 8, "💧"),
-    "luminaria": ("Luminária", "Luminária de mesa.", 85, 18, "💡"),
-    "mouse": ("Mouse", "Mouse para computador.", 65, 14, "🖱️"),
+    "luvas": ("Luvas pretas", "Par de luvas pretas.", 5000, 4500, "🧤"),
+    "casaco": ("Casaco de capuz polar", "Casaco com capuz.", 5000, 4500, "🧥"),
+    "metal": ("Metal", "Metal.", 80, 69, "🪨"),
 }
 
 
