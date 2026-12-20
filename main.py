@@ -303,7 +303,7 @@ def find_alaska_order_records(guild: discord.Guild) -> discord.TextChannel | Non
 class AlaskaOrderModal(discord.ui.Modal, title="Fazer encomenda"):
     familia = discord.ui.TextInput(label="Família", max_length=150)
     quantidade = discord.ui.TextInput(label="Quantidade", max_length=100)
-    detalhes = discord.ui.TextInput(label="Observações", required=False, max_length=500, style=discord.TextStyle.paragraph)
+    valor_total = discord.ui.TextInput(label="Valor total da encomenda", max_length=100)
 
     async def on_submit(self, interaction: discord.Interaction):
         guild = interaction.guild
@@ -311,8 +311,9 @@ class AlaskaOrderModal(discord.ui.Modal, title="Fazer encomenda"):
             return await interaction.response.send_message("Use o painel de encomendas da Alaska.", ephemeral=True)
         familia = str(self.familia.value).strip()
         quantity = str(self.quantidade.value).strip()
-        if not familia or not quantity:
-            return await interaction.response.send_message("Informe a família e a quantidade.", ephemeral=True)
+        valor_total = str(self.valor_total.value).strip()
+        if not familia or not quantity or not valor_total:
+            return await interaction.response.send_message("Informe a família, a quantidade e o valor total.", ephemeral=True)
         destination = find_alaska_order_records(guild)
         if destination is None:
             return await interaction.response.send_message("Não encontrei o canal confirmação encomendas. Avise a equipe.", ephemeral=True)
@@ -321,9 +322,7 @@ class AlaskaOrderModal(discord.ui.Modal, title="Fazer encomenda"):
         embed.add_field(name="Solicitante", value=interaction.user.mention, inline=False)
         embed.add_field(name="Família", value=familia, inline=True)
         embed.add_field(name="Quantidade", value=quantity, inline=True)
-        details = str(self.detalhes.value).strip()
-        if details:
-            embed.add_field(name="Observações", value=details, inline=False)
+        embed.add_field(name="Valor total da encomenda", value=valor_total, inline=False)
         embed.add_field(name="Status", value="⏳ Pendente", inline=False)
         embed.set_footer(text=f"Pedido de {interaction.user.id}")
         try:
