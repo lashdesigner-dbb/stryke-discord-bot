@@ -485,22 +485,21 @@ class AlaskaOrderDeliveryView(discord.ui.View):
         await interaction.followup.send("Entrega registrada.", ephemeral=True)
 
 
-async def ensure_alaska_order_panel(guild: discord.Guild, bot_user: discord.ClientUser):
+async def remove_legacy_alaska_order_panel(guild: discord.Guild, bot_user: discord.ClientUser):
     channel = guild.get_channel(ALASKA_ORDER_CHANNEL_ID)
     if not isinstance(channel, discord.TextChannel):
-        log.warning("Canal de encomendas Alaska indisponível.")
         return
-    embed = discord.Embed(title="📦 Encomendas Alaska", description="Clique em Fazer encomenda para abrir a calculadora, escolher produtos e somar os valores automaticamente.", color=discord.Color.blue())
-    embed.set_footer(text=ALASKA_ORDER_PANEL_MARKER)
     try:
-        async for message in channel.history(limit=100):
-            if message.author.id == bot_user.id and any(e.footer.text == ALASKA_ORDER_PANEL_MARKER for e in message.embeds):
-                await message.edit(embed=embed, view=AlaskaOrderPanelView())
-                return
-        await channel.send(embed=embed, view=AlaskaOrderPanelView())
-        log.info("Painel de encomendas Alaska publicado.")
+        message = await channel.fetch_message(1584401860205223987)
+        if message.author.id == bot_user.id and any(
+            embed.footer.text == ALASKA_ORDER_PANEL_MARKER for embed in message.embeds
+        ):
+            await message.delete()
+            log.info("Painel antigo de encomendas Alaska removido.")
+    except discord.NotFound:
+        pass
     except discord.HTTPException:
-        log.exception("Falha ao publicar painel de encomendas Alaska.")
+        log.exception("Não foi possível remover o painel antigo de encomendas Alaska.")
 
 
 class StrykeBot(commands.Bot):
@@ -557,7 +556,7 @@ class StrykeBot(commands.Bot):
                 if self.user:
                     await ensure_alaska_identification_panel(guild, self.user)
                     await upgrade_alaska_identification_records(guild, self.user)
-                    await ensure_alaska_order_panel(guild, self.user)
+                    await remove_legacy_alaska_order_panel(guild, self.user)
                     await ensure_catalogo_painel(guild, self.user)
                 continue
             persist_discovered_ids(guild)
