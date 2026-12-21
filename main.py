@@ -446,8 +446,8 @@ class AlaskaOrderPanelView(discord.ui.View):
     async def open_order(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.guild_id != ALASKA_GUILD_ID or interaction.channel_id != ALASKA_ORDER_CHANNEL_ID:
             return await interaction.response.send_message("Use o canal de encomendas da Alaska.", ephemeral=True)
-        cart = AlaskaOrderCartView(interaction.user.id)
-        await interaction.response.send_message(embed=cart.make_embed(), view=cart, ephemeral=True)
+        catalogo = CatalogoComumView(interaction)
+        await interaction.response.send_message(embed=catalogo.render(), view=catalogo, ephemeral=True)
 
 
 class AlaskaOrderDeliveryView(discord.ui.View):
@@ -2587,8 +2587,9 @@ class CatalogoEnviarModal(discord.ui.Modal, title="Confirmar encomenda"):
         await interaction.edit_original_response(content=f"✅ Encomenda registrada em {destination.mention}.")
 
 class CatalogoComumView(discord.ui.View):
-    def __init__(self):
+    def __init__(self, origin: discord.Interaction):
         super().__init__(timeout=600)
+        self.origin = origin
         self.selecionados: list[str] = []
         self.quantidades: dict[str, int] = {}
         self.lock = asyncio.Lock()
@@ -2596,7 +2597,23 @@ class CatalogoComumView(discord.ui.View):
         self.enviar.disabled = True
         self.editar_quantidades.disabled = True
 
+    async def on_timeout(self):
+        for item in self.children:
+            item.disabled = True
+        try:
+            await self.origin.edit_original_response(
+                content="Sessão encerrada. Clique em Abrir catálogo ou Fazer encomenda para começar novamente.",
+                embed=None, view=self,
+            )
+        except discord.HTTPException:
+            log.info("Não foi possível atualizar a sessão expirada do catálogo.")
+
     def render(self) -> discord.Embed:
+        self.escolher.options = [
+            discord.SelectOption(label=nome, value=chave, emoji=emoji,
+                                 description=catalogo_preco(brl, usd), default=chave in self.selecionados)
+            for chave, (nome, _, brl, usd, emoji) in CATALOGO_COMUM.items()
+        ]
         embed = discord.Embed(
             title="📦 Catálogo de produtos",
             description="Selecione vários produtos no menu para ver os detalhes. Depois, informe as quantidades.",
@@ -2631,8 +2648,10 @@ class CatalogoComumView(discord.ui.View):
                  for chave, (nome, _, brl, usd, emoji) in CATALOGO_COMUM.items()],
     )
     async def escolher(self, interaction: discord.Interaction, select: discord.ui.Select):
-        self.selecionados = list(select.values)
-        await interaction.response.edit_message(embed=self.render(), view=self)
+        async with self.lock:
+            self.selecionados = list(select.values)
+            self.quantidades = {k: self.quantidades.get(k, 1) for k in self.selecionados}
+            await interaction.response.edit_message(embed=self.render(), view=self)
 
     @discord.ui.button(label="Definir quantidades", style=discord.ButtonStyle.primary)
     async def editar_quantidades(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2658,7 +2677,7 @@ class CatalogoComumView(discord.ui.View):
 async def catalogo(interaction: discord.Interaction):
     if interaction.guild_id != ALASKA_GUILD_ID:
         return await interaction.response.send_message("Este catálogo está disponível na Alaska.", ephemeral=True)
-    view = CatalogoComumView()
+    view = CatalogoComumView(interaction)
     await interaction.response.send_message(embed=view.render(), view=view, ephemeral=True)
 
 
@@ -2685,7 +2704,7 @@ class CatalogoPainelView(discord.ui.View):
     async def abrir(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.guild_id != ALASKA_GUILD_ID:
             return await interaction.response.send_message("Catálogo disponível na Alaska.", ephemeral=True)
-        view = CatalogoComumView()
+        view = CatalogoComumView(interaction)
         await interaction.response.send_message(embed=view.render(), view=view, ephemeral=True)
 
 
