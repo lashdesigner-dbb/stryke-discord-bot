@@ -526,6 +526,16 @@ class StrykeBot(commands.Bot):
             self.tree.copy_global_to(guild=guild)
             synced = await self.tree.sync(guild=guild)
             log.info("Comandos sincronizados no servidor configurado (%d).", len(synced))
+            if int(GUILD_ID) != ALASKA_GUILD_ID:
+                alaska = discord.Object(id=ALASKA_GUILD_ID)
+                catalogo_cmd = self.tree.get_command("catalogo")
+                if catalogo_cmd is not None:
+                    self.tree.add_command(catalogo_cmd, guild=alaska, override=True)
+                    try:
+                        alaska_synced = await self.tree.sync(guild=alaska)
+                        log.info("Comandos sincronizados na Alaska (%d).", len(alaska_synced))
+                    except discord.HTTPException:
+                        log.exception("Falha ao sincronizar comandos da Alaska.")
             # This bot is configured for one guild. Remove old global copies so
             # members don't see duplicate entries such as two /painel commands.
             self.tree.clear_commands(guild=None)
